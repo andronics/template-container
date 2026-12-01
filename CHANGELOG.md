@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.3.0](https://github.com/andronics/template-container/compare/v2.2.3...v2.3.0) (2026-12-01)
+
+
+### ✨ Features
+
+* bound CI jobs ([#26](https://github.com/andronics/template-container/issues/26)) ([0fa2aa6](https://github.com/andronics/template-container/commit/0fa2aa60db57eadfa13237ca0bf1a0438353043a))
+
 ## [2.2.3](https://github.com/andronics/template-container/compare/v2.2.2...v2.2.3) (2026-11-04)
 
 
