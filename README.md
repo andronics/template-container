@@ -36,6 +36,10 @@ personal access token with `read:packages` and `delete:packages`, owned by the a
 when base's `owner_is_org` is false, and the organisation's name otherwise
 ([`docs/decisions/0002`](docs/decisions/0002-cleanup-account-and-token.md)).
 
+`container-build.yml`'s jobs stop after 15 minutes, release builds included; raise it with the repository
+variable `CI_TIMEOUT_MINUTES`, a whole number of minutes, with no change to a template-owned file.
+`container-cleanup.yml` has a fixed limit (template-base decision 0009).
+
 ## Where this came from
 
 Built from [metalayerlab/project-template](https://github.com/metalayerlab/project-template) `v0.1.23`'s
