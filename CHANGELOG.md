@@ -1,5 +1,40 @@
 # Changelog
 
+## [2.3.0](https://github.com/andronics/template-container/compare/v2.2.3...v2.3.0) (2026-12-01)
+
+
+### ✨ Features
+
+* bound CI jobs ([#26](https://github.com/andronics/template-container/issues/26)) ([0fa2aa6](https://github.com/andronics/template-container/commit/0fa2aa60db57eadfa13237ca0bf1a0438353043a))
+
+## [2.2.3](https://github.com/andronics/template-container/compare/v2.2.2...v2.2.3) (2026-11-04)
+
+
+### 🐛 Bug Fixes
+
+* **copier:** descriptions with any Unicode and any length scaffold cleanly ([#24](https://github.com/andronics/template-container/issues/24)) ([39a9028](https://github.com/andronics/template-container/commit/39a9028843940ede032e8cd0592609c903edf7b6))
+
+## [2.2.2](https://github.com/andronics/template-container/compare/v2.2.1...v2.2.2) (2026-11-04)
+
+
+### 📚 Documentation
+
+* **decisions:** the go stack's Release and puid_pgid ([#22](https://github.com/andronics/template-container/issues/22)) ([d284fcd](https://github.com/andronics/template-container/commit/d284fcdbaec5bd99d71b1fbdfb696a34376d04b2))
+
+## [2.2.1](https://github.com/andronics/template-container/compare/v2.2.0...v2.2.1) (2026-11-04)
+
+
+### 📚 Documentation
+
+* **decisions:** name template-go among container's stacks ([#20](https://github.com/andronics/template-container/issues/20)) ([5f53478](https://github.com/andronics/template-container/commit/5f53478114317393d8cbfd73f00e11b2df2d600b))
+
+## [2.2.0](https://github.com/andronics/template-container/compare/v2.1.1...v2.2.0) (2026-11-04)
+
+
+### ✨ Features
+
+* **stacks:** support the go overlay ([#18](https://github.com/andronics/template-container/issues/18)) ([cd35e9b](https://github.com/andronics/template-container/commit/cd35e9b8aa428fbe0767b131b21997a2b45f46d2))
+
 ## [2.1.1](https://github.com/andronics/template-container/compare/v2.1.0...v2.1.1) (2026-11-03)
 
 

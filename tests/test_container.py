@@ -1,5 +1,6 @@
 """Render template-base, a code stack (template-python, template-typescript) with an image, then
-template-container, and check the projects that result.
+template-container, and check the projects that result. template-go, which has no template yet, is
+checked through a stand-in for its answers file.
 
     uv run pytest -n auto         # every test (siblings: ../template-base, ../template-python, ...)
     uv run pytest -m docker       # also compose, kustomize and kubeconform, and actionlint, through Docker
@@ -106,6 +107,38 @@ def test_manifests(project: Path) -> None:
     assert result.returncode == 0 and "manifests OK" in result.stdout, result.stdout + result.stderr
 
 
+# template-base decision 0009, section 4: the limit of a job that runs on pull requests, 15 minutes unless the
+# project raises it with CI_TIMEOUT_MINUTES; a job that never does has a fixed limit.
+LIMIT = "${{ fromJSON(vars.CI_TIMEOUT_MINUTES || '15') }}"
+LIMITS = {"container-build.yml": {"resolve": LIMIT, "build": LIMIT}, "container-cleanup.yml": {"cleanup": 15}}
+
+
+def owned_limits(project: Path) -> dict[str, set[str]]:
+    """Every job of this overlay's rendered workflows has its limit in LIMITS, a fixed one under a comment
+    saying why; returns the jobs seen, by file."""
+    seen: dict[str, set[str]] = {}
+    for path in sorted((project / ".github/workflows").glob("*.yml")):
+        text = path.read_text(encoding="utf-8")
+        if "Template-owned: template-container" not in "\n".join(text.splitlines()[:12]):
+            continue
+        for job, spec in yaml.safe_load(text)["jobs"].items():
+            limit = LIMITS[path.name][job]  # a new job needs an entry
+            assert spec.get("timeout-minutes") == limit, (path.name, job)
+            block = re.search(rf"^  {re.escape(job)}:\n(.*?)(?=^  \S|\Z)", text, re.MULTILINE | re.DOTALL)
+            assert block, (path.name, job)
+            comment = "" if limit == LIMIT else r"    #[^\n]*\n"
+            line = rf"^{comment}    timeout-minutes: {re.escape(str(limit))}$"
+            assert re.search(line, block.group(1), re.MULTILINE), (path.name, job)
+            seen.setdefault(path.name, set()).add(job)
+    return seen
+
+
+def test_every_job_has_a_time_limit(project: Path) -> None:
+    """Every job this overlay renders carries timeout-minutes: the variable form on each that runs on pull
+    requests, a fitted fixed limit with a comment on each that never does."""
+    assert owned_limits(project) == {name: set(jobs) for name, jobs in LIMITS.items()}
+
+
 def cleanup_step(project: Path) -> dict:
     """The snok step's inputs; the action stays pinned by SHA."""
     text = (project / ".github/workflows/container-cleanup.yml").read_text()
@@ -191,6 +224,54 @@ def test_needs_base_and_a_stack(case: str, error: str, base_src: Path, stacks: d
         copy(container_src, dst, {})
 
 
+def go_answers(dst: Path, **answers: object) -> None:
+    """A stand-in for template-go's `.copier-answers.stack-go.yml` (it has no template yet): its 0001's
+    questions, no `puid_pgid`, and the recorded `base_answers` every stack keeps."""
+    base = yaml.safe_load((dst / ".copier-answers.base.yml").read_text())
+    data = {"_commit": "v1.0.0", "_src_path": "gh:andronics/template-go", "kind": "service",
+            "module_path": "github.com/metalayerlab/demo", "go_version": "1.26", "port": 8080, "extra_ports": [],
+            "health_path": "/healthz", "container_image": True, "contrib": ["docker", "k8s"],
+            "timezone": "Europe/London", "integration_ci": False,
+            "base_answers": {k: v for k, v in base.items() if k not in ("_commit", "_src_path")}, **answers}  # fmt: skip
+    (dst / ".copier-answers.stack-go.yml").write_text(yaml.safe_dump(data, sort_keys=False))
+
+
+@pytest.mark.parametrize("kind", ["service", "cli"])
+def test_go_stack(kind: str, base_src: Path, container_src: Path, tmp_path: Path) -> None:
+    """template-go is a supported stack: its answers are read, and its missing `puid_pgid` reads as false
+    (its distroless image has no shell for the shim; template-go 0001)."""
+    dst = tmp_path / "p"
+    copy(base_src, dst, BASE)
+    go_answers(dst, kind=kind, extra_ports=[3128])
+    copy(container_src, dst, {})
+    answers = yaml.safe_load((dst / ".copier-answers.container.yml").read_text())
+    assert answers["stack"] == "go"
+    assert answers["stack_answers"]["module_path"] == "github.com/metalayerlab/demo"
+    assert "puid_pgid" not in answers["stack_answers"] and "base_answers" not in answers["stack_answers"]
+    compose = (dst / "contrib/docker/compose.yml").read_text()
+    assert "PUID" not in compose and "3128" in compose
+    assert owned_limits(dst) == {name: set(jobs) for name, jobs in LIMITS.items()}
+    build_text = (dst / ".github/workflows/container-build.yml").read_text()
+    assert " docker/" not in build_text.split("-- Dockerfile .dockerignore")[1].splitlines()[0]
+    build = yaml.safe_load(build_text)
+    assert build[True]["workflow_run"] == {"workflows": ["Release"], "types": ["completed"], "branches": ["main"]}
+    assert ("Smoke test (/healthz)" in build_text) == (kind == "service")
+    deployment = yaml.safe_load((dst / "contrib/k8s/deployment.yaml").read_text())
+    (container,) = deployment["spec"]["template"]["spec"]["containers"]
+    assert container["args"] == ["serve"]
+    assert {"name": "DEMO_CONFIG", "value": "/etc/demo/config.yaml"} in container["env"]
+    assert container["readinessProbe"]["httpGet"]["path"] == "/readyz"
+    assert "# A Prometheus scraper" not in (dst / "contrib/k8s/networkpolicy.yaml").read_text()
+
+
+def test_go_stack_needs_an_image(base_src: Path, container_src: Path, tmp_path: Path) -> None:
+    dst = tmp_path / "p"
+    copy(base_src, dst, BASE)
+    go_answers(dst, container_image=False)
+    with pytest.raises(Exception, match=re.escape("needs the stack answer container_image: true (template-go)")):
+        copy(container_src, dst, {})
+
+
 def test_update_keeps_the_stack_values(base_src: Path, stacks: dict, container_src: Path, tmp_path: Path) -> None:
     """`copier update` replays both versions without base's or the stack's answers file; the recorded
     copies keep the port, image and manifests intact, and a project edit survives."""
@@ -241,3 +322,23 @@ def test_stack_answer_change_reaches_the_manifests(base_src: Path, stacks: dict,
     assert "9191" in (project / "contrib/docker/compose.yml").read_text()
     assert yaml.safe_load(answers.read_text())["stack_answers"]["port"] == 9191
     assert "<<<<<<<" not in sh("git", "diff", cwd=project)
+
+
+# Outside the Basic Multilingual Plane (💡), CJK, a quote and a backslash: `tojson` wrote the emoji
+# as a surrogate pair, which YAML reads back as two characters.
+UNICODE = 'Ideas 💡 in 漢字, with a "quote" and a back\\slash'
+
+
+def test_unicode_description(base_src: Path, stacks: dict, container_src: Path, tmp_path: Path) -> None:
+    """Any Unicode in base's description renders: the recorded base answers match base's file (no
+    "stale" error), and the project passes its checks and the stack's manifest check."""
+    project = render(base_src, stacks["python"], container_src, tmp_path / "demo",
+                     {"kind": "service", "container_image": True, "contrib": ["docker", "k8s"]},
+                     base={"description": UNICODE})  # fmt: skip
+    answers = yaml.safe_load((project / ".copier-answers.container.yml").read_text())
+    assert answers["base_answers"]["description"] == UNICODE
+    assert answers["stack_answers"]["contrib"] == ["docker", "k8s"]
+    result = checks(project)
+    assert result.returncode == 0, result.stdout + result.stderr
+    result = run(project, "bash", "scripts/check-manifests.sh")
+    assert result.returncode == 0 and "manifests OK" in result.stdout, result.stdout + result.stderr
