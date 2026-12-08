@@ -11,6 +11,7 @@ stack's manifest check.
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shutil
@@ -342,3 +343,123 @@ def test_unicode_description(base_src: Path, stacks: dict, container_src: Path, 
     assert result.returncode == 0, result.stdout + result.stderr
     result = run(project, "bash", "scripts/check-manifests.sh")
     assert result.returncode == 0 and "manifests OK" in result.stdout, result.stdout + result.stderr
+
+
+# The smoke test's health gate (container-build.yml, "Smoke test"): the rendered step runs here under bash
+# against a fake `docker` and `curl`, so each way a container can end is checked without a daemon. What the
+# fake `docker inspect` reports comes from the scenario: a list of "<state> <health status>" polls, the
+# last repeating, or "none" for an image with no HEALTHCHECK.
+FAKE_DOCKER = r"""#!/usr/bin/env bash
+echo "docker $*" >> "$FAKE_DIR/calls"
+case "$1" in
+  run) ;;
+  logs) echo "CONTAINER LOGS" ;;
+  rm) ;;
+  inspect)
+    case "$3" in
+      *'{{json .State.Health}}'*) cat "$FAKE_DIR/health.json" ;;
+      *'{{if .State.Health}}'*) [ "$(head -n1 "$FAKE_DIR/polls")" = none ] || echo "$(head -n1 "$FAKE_DIR/polls" | cut -d' ' -f2)" ;;
+      *)
+        n=$(($(cat "$FAKE_DIR/n" 2>/dev/null || echo 0) + 1)); echo "$n" > "$FAKE_DIR/n"
+        sed -n "${n}p" "$FAKE_DIR/polls" | grep . || tail -n1 "$FAKE_DIR/polls" ;;
+    esac ;;
+esac
+"""
+FAKE_CURL = r"""#!/usr/bin/env bash
+echo "curl $*" >> "$FAKE_DIR/calls"
+[ -e "$FAKE_DIR/curl-down" ] && exit 22
+echo '<html><body><div id="root"></div></body></html>'
+"""
+LAST_CHECK = json.dumps({"Status": "unhealthy", "FailingStreak": 3,
+                         "Log": [{"ExitCode": 0, "Output": "old"}, {"ExitCode": 1, "Output": "connection refused"}]})  # fmt: skip
+
+# name: (polls, curl is down, exit code, text in the output, text that must not be)
+SMOKE = {
+    "healthy after a wait": (["running starting"] * 3 + ["running healthy"], False, 0, "✓ healthy", "::error::"),
+    "no HEALTHCHECK": (["none"], False, 0, "no HEALTHCHECK: not waiting", "Last health check"),
+    "unhealthy": (["running starting", "running unhealthy"], False, 1,
+                  "::error::the HEALTHCHECK says unhealthy, not healthy, within 120s", "✓ healthy"),
+    "stuck starting": (["running starting"], False, 1, "the HEALTHCHECK says starting, not healthy", "✓ healthy"),
+    "stopped": (["running starting", "exited starting"], False, 1,
+                "::error::the container stopped (exited) before it reported healthy", "✓ healthy"),
+    "never answers": (["running healthy"], True, 1, "::error::no answer on", "✓ healthy"),
+}  # fmt: skip
+
+
+def smoke_script(project: Path) -> str:
+    """The rendered smoke test step's script."""
+    steps = yaml.safe_load((project / ".github/workflows/container-build.yml").read_text())["jobs"]["build"]["steps"]
+    (step,) = [s for s in steps if s.get("name", "").startswith("Smoke test")]
+    return step["run"]
+
+
+def run_smoke(
+    project: Path, tmp_path: Path, polls: list[str], curl_down: bool
+) -> tuple[subprocess.CompletedProcess[str], str]:
+    """The step under `bash -eo pipefail` (as GitHub runs it) with fake docker, curl and sleep first on PATH;
+    returns the result and the calls the fakes recorded."""
+    fake, bin_dir = tmp_path / "fake", tmp_path / "bin"
+    fake.mkdir()
+    bin_dir.mkdir()
+    (fake / "polls").write_text("\n".join(polls) + "\n")
+    (fake / "health.json").write_text(LAST_CHECK)
+    if curl_down:
+        (fake / "curl-down").touch()
+    for name, body in (("docker", FAKE_DOCKER), ("curl", FAKE_CURL), ("sleep", "#!/bin/sh\n")):
+        (bin_dir / name).write_text(body)
+        (bin_dir / name).chmod(0o755)
+    script = tmp_path / "smoke.sh"
+    script.write_text(smoke_script(project))
+    env = {**os.environ, "PATH": f"{bin_dir}:{os.environ['PATH']}", "FAKE_DIR": str(fake)}
+    result = subprocess.run(
+        ["bash", "-eo", "pipefail", str(script)], capture_output=True, text=True, env=env, timeout=60
+    )
+    return result, (fake / "calls").read_text()
+
+
+@pytest.mark.skipif(shutil.which("jq") is None, reason="jq isn't installed (GitHub's runners have it)")
+@pytest.mark.parametrize("case", SMOKE)
+def test_smoke_waits_for_healthy(case: str, project: Path, variant: str, tmp_path: Path) -> None:
+    """The smoke test gates on Docker's own health status: it passes on healthy (after a wait), skips the wait for
+    an image with no HEALTHCHECK, and fails, with the last health check and the container's logs, on unhealthy,
+    on a status still starting after 120 polls, on a stopped container and on an endpoint that never answers."""
+    if MATRIX[variant][1]["kind"] == "cli":
+        pytest.skip("a cli image has no smoke test")
+    polls, curl_down, code, present, absent = SMOKE[case]
+    result, calls = run_smoke(project, tmp_path, polls, curl_down)
+    out = result.stdout + result.stderr
+    assert result.returncode == code, out
+    assert present in out, out
+    assert absent not in out, out
+    # The container starts with a one-second start interval and, once done, is removed on success only.
+    assert re.search(
+        r"^docker run -d --name smoke --health-start-interval=1s -p 127\.0\.0\.1:\d+:\d+ smoke:ci$", calls, re.MULTILINE
+    ), calls
+    assert ("docker rm -f smoke" in calls) == (code == 0), calls
+    assert ("docker logs smoke" in calls) == (code != 0), calls
+    polled = calls.count("{{.State.Status}}")
+    if case == "no HEALTHCHECK":
+        assert polled == 0, calls
+    elif case == "never answers":
+        assert polled == 0 and calls.count("curl ") == 30, calls  # fails before it looks at the health
+    elif case == "stuck starting":
+        assert polled == 120, calls
+    elif case == "unhealthy":
+        assert "Last health check:\nexit code 1\nconnection refused" in out, out
+        assert "CONTAINER LOGS" in out and polled == 2, out
+    elif case == "stopped":
+        assert polled == 2, calls
+    else:
+        assert polled == 4, calls
+
+
+def test_smoke_has_one_health_gate(project: Path, variant: str) -> None:
+    """Only a service or a web image is smoke-tested, and its step reads Docker's health status, not a second
+    probe: the endpoint check stays, ahead of the gate."""
+    build = (project / ".github/workflows/container-build.yml").read_text()
+    if MATRIX[variant][1]["kind"] == "cli":
+        assert "Smoke test" not in build
+        return
+    script = smoke_script(project)
+    assert script.index("curl -fsS") < script.index("docker inspect") < script.index('echo "✓ healthy"')
+    assert "--health-start-interval=1s" in script
