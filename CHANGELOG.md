@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.4.0](https://github.com/andronics/template-container/compare/v2.3.0...v2.4.0) (2026-12-08)
+
+
+### ✨ Features
+
+* **ci:** smoke test waits for the container to report healthy ([#17](https://github.com/andronics/template-container/issues/17)) ([43c07e0](https://github.com/andronics/template-container/commit/43c07e0af49bd3638ea315e868c0e4cc54c99d0b))
+
+
+### 🐛 Bug Fixes
+
+* **deps:** bump docker/login-action action to v4.8.0 ([#31](https://github.com/andronics/template-container/issues/31)) ([efa27eb](https://github.com/andronics/template-container/commit/efa27eb0870d081083ef68eab8af0bfba8c6a5b2))
+
 ## [2.3.0](https://github.com/andronics/template-container/compare/v2.2.3...v2.3.0) (2026-12-01)
 
 
