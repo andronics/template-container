@@ -1,6 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": ["local>andronics/template-base//renovate/templates.json5"],
+  "schedule": ["at any time"],
   "customManagers": [
     {
       "description": "kubectl's image in the tests: registry.k8s.io gives no release dates, so read Kubernetes' GitHub releases, whose tags the image shares",
