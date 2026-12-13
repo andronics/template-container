@@ -15,5 +15,5 @@ permissions: {}
 jobs:
   pin-bumps:
     name: Pin bumps
-    uses: andronics/template-base/.github/workflows/pin-bumps.yml@1dfe87ea5f01f2b31ee2237a576b01aa379580c0 # v2.6.0
+    uses: andronics/template-base/.github/workflows/pin-bumps.yml@1754df40a35d9264739811c3f58de8a021efbf69 # v2.7.2
     secrets: inherit
